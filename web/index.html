@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>副屏面试助手</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="dot" id="conn"></span>
+    <span class="name">副屏面试助手</span>
+    <span class="tag" id="demoTag" hidden>DEMO</span>
+  </div>
+  <div class="pills" id="pills"></div>
+  <div class="lvlwrap" title="采音电平：有声音时会亮"><div id="lvl" class="lvl"></div></div>
+  <span class="pill mode" id="modePill" title="当前答案风格（Alt+2 更短 / Alt+3 STAR）">模式 <b>要点</b></span>
+  <button id="phoneUrl" class="phoneurl" hidden title="点击复制，手机浏览器打开">手机：--</button>
+  <div class="meta" id="meta"></div>
+  <div class="tools">
+    <button id="btnWake" class="toggle" hidden title="手机息屏会断开，点一下保持常亮">保持常亮</button>
+    <button id="btnSource" class="toggle" title="声音从哪来">声源：系统</button>
+    <button id="btnAuto" class="toggle on">自动作答 开</button>
+    <button id="btnFontDown" title="字号−">A−</button>
+    <button id="btnFontUp" title="字号+">A+</button>
+    <button id="btnFull" title="全屏（F11 也可）">全屏</button>
+  </div>
+</header>
+
+<main>
+  <aside class="side">
+    <section class="card">
+      <div class="card-title">面试官在说 <span id="cnt" class="muted">0</span></div>
+      <div class="lines" id="lines">
+        <div class="empty">还没听到声音…<br><span class="muted">检查音频设备，或直接手动输入</span></div>
+      </div>
+    </section>
+    <form class="askbox" id="askForm">
+      <input id="askInput" placeholder="手动输入问题，回车发送" autocomplete="off">
+      <button type="submit">发送</button>
+    </form>
+    <section class="hint">
+      <div><kbd>Alt</kbd>+<kbd>1</kbd> 重新生成</div>
+      <div><kbd>Alt</kbd>+<kbd>2</kbd> 更短</div>
+      <div><kbd>Alt</kbd>+<kbd>3</kbd> 用 STAR</div>
+      <div><kbd>Alt</kbd>+<kbd>4</kbd> 清屏</div>
+      <div><kbd>Alt</kbd>+<kbd>5</kbd> 大模型重听</div>
+    </section>
+  </aside>
+
+  <section class="main">
+    <div class="qrow">
+      <div class="q" id="question"><span class="muted">等待面试官提问…</span></div>
+      <span class="modechip" id="mode" title="当前答案风格（Alt+2 更短 / Alt+3 STAR）">要点</span>
+    </div>
+    <div class="refs" id="refs"></div>
+    <div class="a" id="answer"></div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

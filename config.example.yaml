@@ -1,0 +1,43 @@
+# 复制为 config.yaml 后修改。所有 ${ENV_VAR} 形式会被环境变量替换。
+audio:
+  # loopback = 采集系统播放声音（面试官的声音，耳机里也能采到）
+  # microphone = 采集麦克风（面试官外放时用）
+  source: loopback
+  device: ""            # 设备名子串，留空 = 默认扬声器回环
+  sample_rate: 48000
+  block_ms: 200
+  silence_ms: 650       # 停顿多久算一句话说完
+  min_segment_ms: 500
+  max_segment_ms: 15000
+  preroll_ms: 300
+  rms_threshold: 0.004
+
+asr:
+  provider: faster-whisper     # faster-whisper | openai
+  model: small                 # tiny / base / small / medium
+  device: cpu
+  compute_type: int8
+  language: zh
+  # provider=openai 时使用（任意 OpenAI 兼容的 /audio/transcriptions）
+  base_url: https://api.openai.com/v1
+  api_key: ""
+  model_name: gpt-4o-mini-transcribe
+
+llm:
+  base_url: https://api.deepseek.com/v1    # 换成任意 OpenAI 兼容端点
+  api_key: "${DEEPSEEK_API_KEY}"
+  model: deepseek-chat
+  temperature: 0.6
+  max_tokens: 800
+
+profile:
+  # 把简历/项目经历贴在这里，越具体，答案越像你
+  resume: |
+    我叫 XXX，XX 年经验，后端工程师。
+    主要技术栈：Python / Go / MySQL / Redis / Kafka。
+    代表项目：（1）XXX，负责……，QPS 从 2k 提升到 12k；（2）……
+  style: "第一人称、口语化、短句，能直接念出来"
+
+ui:
+  port: 8777
+  auto_answer: true     # 面试官问完自动作答；关掉则只能手动触发
