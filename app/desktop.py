@@ -31,7 +31,11 @@ EDGE_CANDIDATES = [
 
 def resolve_app_dir() -> Path:
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
+        here = Path(sys.executable).resolve().parent
+        for cand in (here, here.parent, here.parent.parent):
+            if (cand / "app" / "__main__.py").exists() or (cand / "config.example.yaml").exists():
+                return cand
+        return here
     return Path(__file__).resolve().parent.parent
 
 
