@@ -121,8 +121,7 @@ def probe_audio(seconds: float = 6.0) -> int:
 def build_profile(argv: list[str]) -> int:
     import os
 
-    from . import __version__
-from . import config as config_mod
+    from . import config as config_mod
     from .profile import build_markdown, extract_text, fetch_github
 
     parser = argparse.ArgumentParser(prog="interview-copilot profile",
