@@ -71,23 +71,22 @@ def create_app(cfg: dict, demo: bool = False) -> FastAPI:
 
     @app.get("/api/net")
     async def net_info():
-        from .netutil import lan_ips
-        ips = lan_ips()
+        from .netutil import lan_entries
+        entries = lan_entries()
+        ips = [e["ip"] for e in entries]
+        hints = [e["hint"] for e in entries]
         port = int(cfg["ui"].get("port", 8777))
-        hints = []
-        for ip in ips:
-            if ip.startswith("192.168.43."):
-                hints.append("安卓手机热点")
-            elif ip.startswith("192.168.137."):
-                hints.append("Windows 移动热点")
-            elif ip.startswith("172.20.10."):
-                hints.append("iPhone 热点")
-            elif ip.startswith("192.168.64.") or ip.startswith("192.168.174."):
-                hints.append("虚拟机网卡")
-            else:
-                hints.append("WiFi / 局域网")
         return {"ips": ips, "port": port, "hints": hints,
                 "urls": [f"http://{ip}:{port}" for ip in ips]}
+
+    @app.get("/api/qr")
+    async def qr_svg(text: str = ""):
+        from fastapi import Response
+        from .qr import to_svg
+        payload = text.strip()
+        if not payload or len(payload.encode("utf-8")) > 106:
+            return Response(status_code=400, content="invalid qr text")
+        return Response(content=to_svg(payload), media_type="image/svg+xml")
 
     @app.get("/api/info")
     async def info() -> dict:

@@ -3,37 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>当前地址</title>
+<title>手机扫码连接 · 副屏面试助手</title>
 <style>
-  body{margin:0;background:#0b0f17;color:#e8eef8;font:16px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;padding:24px}
-  h1{font-size:20px;margin:0 0 4px}
-  p.sub{color:#7f8ea6;margin:0 0 18px;font-size:13px}
-  .row{display:flex;align-items:center;gap:12px;background:#121a26;border:1px solid #1e2939;border-radius:12px;padding:14px 16px;margin-bottom:10px}
-  .url{font-size:22px;font-weight:600;color:#7fd1ff;word-break:break-all;flex:1;min-width:0}
-  .tag{font-size:12px;color:#8aa0bb;border:1px solid #263449;border-radius:999px;padding:2px 8px;white-space:nowrap}
-  button{background:#1b2740;color:#cfe4ff;border:1px solid #2a3a55;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer;white-space:nowrap}
+  *{box-sizing:border-box}
+  body{margin:0;background:#070a0f;color:#e8eef8;font:15px/1.6 system-ui,-apple-system,"Microsoft YaHei",sans-serif;padding:22px;max-width:640px;margin-inline:auto}
+  h1{font-size:20px;margin:0 0 4px;font-weight:700}
+  p.sub{color:#8a9bb5;margin:0 0 18px;font-size:13px}
+  .qr-card{display:flex;flex-direction:column;align-items:center;gap:12px;background:#101722;border:1px solid #1e2a3d;border-radius:16px;padding:20px 18px;margin-bottom:16px}
+  .qr-box{width:200px;height:200px;background:#fff;border-radius:12px;padding:8px;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .qr-box img{width:100%;height:100%;display:block}
+  .qr-url{font-size:19px;font-weight:700;color:#6ce3a8;word-break:break-all;text-align:center}
+  .qr-hint{font-size:12px;color:#8a9bb5}
+  .row{display:flex;align-items:center;gap:10px;background:#101722;border:1px solid #1e2a3d;border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer;transition:border-color .15s}
+  .row.active{border-color:#2fd08c;background:#122029}
+  .url{font-size:17px;font-weight:600;color:#7fd1ff;word-break:break-all;flex:1;min-width:0}
+  .tag{font-size:12px;color:#9ab0cc;border:1px solid #26364d;border-radius:999px;padding:2px 8px;white-space:nowrap}
+  button{background:#1b2740;color:#cfe4ff;border:1px solid #2a3a55;border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
+  button:hover{background:#243556}
   button:active{transform:scale(.97)}
-  .tip{color:#7f8ea6;font-size:13px;margin-top:18px;line-height:1.8}
+  .tip{color:#8a9bb5;font-size:13px;margin-top:16px;line-height:1.85;background:#0c121b;border:1px solid #1a2433;border-radius:12px;padding:12px 14px}
+  .tip b{color:#d8e4f5}
   .bad{color:#ff9b9b}
   @media (max-width: 560px) {
     body{padding:16px}
-    .row{flex-wrap:wrap;gap:8px 10px;padding:12px 14px}
-    .url{flex:1 1 100%;font-size:18px;line-height:1.35}
+    .row{flex-wrap:wrap;gap:8px 10px;padding:12px}
+    .url{flex:1 1 100%;font-size:16px;line-height:1.35}
     button{margin-left:auto}
   }
 </style>
 </head>
 <body>
-<h1>手机该访问哪个地址</h1>
-<p class="sub">电脑换了网络会自动刷新；手机和电脑必须在同一个网络里。</p>
-<div id="list"><div class="row"><span class="url bad">正在读取…</span></div></div>
-<div class="tip">
-  连不上时按顺序检查：<br>
-  1. 手机和电脑是不是同一个 WiFi / 同一个热点<br>
-  2. 防火墙放行了没有（双击「开放手机访问.bat」，选「是」）<br>
-  3. 手机浏览器输错了端口？末尾是 :<span id="portHint">8777</span>
+<h1>手机扫码连接</h1>
+<p class="sub">用手机相机或浏览器扫一扫即可打开提词器（完全局域网直连，<b>不需要开 VPN</b>）。</p>
+
+<div id="qrCard" class="qr-card" style="display:none">
+  <div class="qr-box"><img id="qrImg" alt="局域网连接二维码"></div>
+  <div id="qrUrl" class="qr-url"></div>
+  <div id="qrHint" class="qr-hint"></div>
 </div>
+
+<div id="list"><div class="row"><span class="url bad">正在读取局域网地址…</span></div></div>
+
+<div class="tip">
+  <b>手机连不上时排查顺序：</b><br>
+  1. 确认手机与电脑在<b>同一个 WiFi</b> 或<b>同一个手机/电脑热点</b>下（无需开 VPN；电脑开着 VPN 也不影响局域网直连）。<br>
+  2. 如果手机提示无法访问，双击项目目录里的 <b>「开放手机访问.bat」</b> 放行 <span id="portHint">8777</span> 端口防火墙。<br>
+  3. 手机浏览器打开后，点浏览器菜单「添加到主屏幕」，下次就像原生 App 一样一键打开。
+</div>
+
 <script>
+let selectedUrl = '';
+let lastSig = '';
+
 async function copyText(text){
   if (navigator.clipboard && window.isSecureContext) {
     try { await navigator.clipboard.writeText(text); return true; } catch(e) {}
@@ -49,6 +70,23 @@ async function copyText(text){
     return ok;
   } catch(e) { return false; }
 }
+
+function showQR(url, hint){
+  selectedUrl = url;
+  const card = document.getElementById('qrCard');
+  const img = document.getElementById('qrImg');
+  const uEl = document.getElementById('qrUrl');
+  const hEl = document.getElementById('qrHint');
+  const src = '/api/qr?text=' + encodeURIComponent(url);
+  if (img.getAttribute('src') !== src) img.src = src;
+  uEl.textContent = url;
+  hEl.textContent = hint ? ('当前二维码：' + hint + '（点下方地址可切换）') : '手机扫码即可打开';
+  card.style.display = 'flex';
+  document.querySelectorAll('#list .row').forEach(r => {
+    r.classList.toggle('active', r.dataset.url === url);
+  });
+}
+
 async function load(){
   try{
     const r = await fetch('/api/net', {cache:'no-store'});
@@ -57,20 +95,41 @@ async function load(){
       const ph = document.getElementById('portHint');
       if (ph) ph.textContent = d.port;
     }
+    const urls = d.urls || [];
+    const hints = d.hints || [];
+    const sig = JSON.stringify([urls, hints]);
+    if (sig === lastSig) return;
+    lastSig = sig;
+
     const box = document.getElementById('list');
     box.innerHTML = '';
-    (d.urls || []).forEach((u, i) => {
+    if (!urls.length) {
+      document.getElementById('qrCard').style.display = 'none';
+      box.innerHTML = '<div class="row"><span class="url bad">未检测到局域网地址，请检查电脑是否连接 WiFi 或开启热点</span></div>';
+      return;
+    }
+    if (!selectedUrl || !urls.includes(selectedUrl)) {
+      selectedUrl = urls[0];
+    }
+    urls.forEach((u, i) => {
+      const hint = hints[i] || '';
       const row = document.createElement('div');
-      row.className = 'row';
+      row.className = 'row' + (u === selectedUrl ? ' active' : '');
+      row.dataset.url = u;
+      row.onclick = () => showQR(u, hint);
+
       const urlEl = document.createElement('span');
       urlEl.className = 'url';
       urlEl.textContent = u;
+
       const tagEl = document.createElement('span');
       tagEl.className = 'tag';
-      tagEl.textContent = (d.hints && d.hints[i]) || '';
+      tagEl.textContent = hint || '局域网';
+
       const btn = document.createElement('button');
       btn.textContent = '复制';
       btn.onclick = async (e) => {
+        e.stopPropagation();
         const ok = await copyText(u);
         e.target.textContent = ok ? '已复制' : '请长按复制';
         setTimeout(() => e.target.textContent = '复制', 1200);
@@ -78,11 +137,12 @@ async function load(){
       row.append(urlEl, tagEl, btn);
       box.appendChild(row);
     });
-    if (!d.urls || !d.urls.length) {
-      box.innerHTML = '<div class="row"><span class="url bad">没有找到局域网地址，电脑是不是没连网？</span></div>';
-    }
+    const idx = Math.max(0, urls.indexOf(selectedUrl));
+    showQR(urls[idx], hints[idx] || '');
   }catch(e){
-    document.getElementById('list').innerHTML = '<div class="row"><span class="url bad">读不到，服务是不是停了？</span></div>';
+    lastSig = '';
+    document.getElementById('qrCard').style.display = 'none';
+    document.getElementById('list').innerHTML = '<div class="row"><span class="url bad">读取失败，后端服务可能已停止</span></div>';
   }
 }
 load();

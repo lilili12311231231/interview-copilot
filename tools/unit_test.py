@@ -132,6 +132,16 @@ def main() -> int:
     m_star = pipe._messages("讲讲你调试最难的问题", "star", [])[0]["content"]
     check("STAR模式指令生效", "情境：" in m_star and "结果：" in m_star, True)
 
+    # 6. 抗 VPN 局域网检测与离线二维码生成
+    from app.netutil import _classify
+    from app.qr import to_svg
+    check("VPN网卡被标记为虚拟", _classify("US-FREE-8-v6", "10.2.0.2")[0], 9)
+    check("VMware网卡被标记为虚拟", _classify("VMware Network Adapter VMnet8", "192.168.64.1")[0], 9)
+    check("WLAN识别为物理WiFi", _classify("WLAN", "10.59.120.169")[0], 0)
+    check("Windows热点识别为物理", _classify("以太网 2", "192.168.137.1")[0], 1)
+    svg = to_svg("http://10.59.120.169:8777")
+    check("离线QR码生成有效SVG", svg.startswith("<svg") and svg.endswith("</svg>") and "M" in svg, True)
+
     print(f"\n通过 {passed} 项，失败 {failed} 项")
     return 0 if failed == 0 else 1
 

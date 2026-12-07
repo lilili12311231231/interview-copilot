@@ -2,6 +2,15 @@
 
 本项目遵循 [语义化版本（Semantic Versioning）](https://semver.org/lang/zh-CN/)。
 
+## [v1.1.0] - 2026-12-07
+
+### 新增（Added）
+- **Windows 桌面软件（`副屏面试助手.exe`）**：新增图形控制面板与无黑框启动器（`app/desktop.py` + `assets/app.ico` + `build_exe.bat`），双击即启动后台服务并自动以 Edge 无边框应用窗口打开提词器，退出控制面板时自动关闭后台服务。
+- **离线局域网二维码连接**：新增纯 Python 零依赖 QR 码 SVG 生成器（`app/qr.py` + `GET /api/qr`），在 `/net` 页面展示可扫码二维码，全程离线可用、**无需 VPN**，支持在 WiFi 与 Windows 移动热点地址之间一键切换。
+
+### 修复（Fixed）
+- **抗 VPN 局域网 IP 检测**：重写 `app/netutil.py`，直接解析 Windows `ipconfig` 网卡名称，优先展示真实物理网卡（`WiFi（WLAN）`、`Windows 移动热点`、`以太网`），自动过滤 VPN 虚拟网卡（如 `US-FREE-*`、`Wintun`、`Clash`、`WireGuard`）和 `VMware/VMnet` 虚拟网卡，解决电脑开着 VPN 时手机地址识别为 `10.2.0.2` 连不上的问题。
+
 ## [v1.0.0] - 2026-12-07
 
 ### 新增（Added）
