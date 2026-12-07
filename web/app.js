@@ -537,6 +537,41 @@ function setCfgMsg(text, kind) {
   el.className = "modal-msg" + (kind ? " " + kind : "");
 }
 
+let audioDevCache = { loopback: [], microphone: [], source: "loopback", device: "" };
+
+function populateAudioDeviceSelect(src, selectedDev) {
+  const sel = $("cfgAudioDevice");
+  if (!sel) return;
+  const list = src === "microphone" ? (audioDevCache.microphone || []) : (audioDevCache.loopback || []);
+  sel.innerHTML = "";
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  const defName = src === "microphone" ? audioDevCache.default_mic : audioDevCache.default_speaker;
+  autoOpt.textContent = defName ? ("自动跟随系统默认（" + defName + "）") : "自动跟随系统默认";
+  sel.appendChild(autoOpt);
+  list.forEach((name) => {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  });
+  sel.value = selectedDev || "";
+  if (sel.value !== (selectedDev || "") && selectedDev) {
+    const match = list.find((n) => n.toLowerCase().includes(selectedDev.toLowerCase()));
+    if (match) sel.value = match;
+  }
+}
+
+async function loadAudioDevices() {
+  try {
+    const r = await fetch("/api/audio/devices", { cache: "no-store" });
+    const d = await r.json();
+    audioDevCache = d;
+    if ($("cfgAudioSource")) $("cfgAudioSource").value = d.source === "microphone" ? "microphone" : "loopback";
+    populateAudioDeviceSelect($("cfgAudioSource").value, d.device || "");
+  } catch {}
+}
+
 function openSettings() {
   const llm = state.llm || {};
   $("cfgBaseUrl").value = llm.base_url || "https://api.deepseek.com/v1";
@@ -545,6 +580,42 @@ function openSettings() {
   $("cfgApiKey").placeholder = llm.has_key ? "已配置 Key（留空则保持不变）" : "请填入你的 API Key（sk-...）";
   setCfgMsg(llm.has_key ? "" : "首次使用：选择模型商并填入 API Key，点击保存即可开始", llm.has_key ? "" : "warn");
   $("settingsModal").hidden = false;
+  loadAudioDevices();
+}
+
+if ($("cfgAudioSource")) {
+  $("cfgAudioSource").onchange = () => {
+    populateAudioDeviceSelect($("cfgAudioSource").value, "");
+  };
+}
+if ($("btnRefreshAudio")) {
+  $("btnRefreshAudio").onclick = async () => {
+    setCfgMsg("正在刷新系统音频设备…", "");
+    await loadAudioDevices();
+    setCfgMsg("✓ 设备列表已刷新", "ok");
+  };
+}
+if ($("btnApplyAudio")) {
+  $("btnApplyAudio").onclick = async () => {
+    const source = $("cfgAudioSource").value;
+    const device = $("cfgAudioDevice").value;
+    setCfgMsg("正在切换音频设备…", "");
+    try {
+      const r = await fetch("/api/audio/device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source, device }),
+      });
+      const d = await r.json();
+      if (d.ok) {
+        setCfgMsg("✓ 已切换音频设备并保存（" + (device || "自动默认") + "）", "ok");
+      } else {
+        setCfgMsg("✗ 切换失败：" + (d.error || ""), "bad");
+      }
+    } catch (e) {
+      setCfgMsg("✗ 切换失败：" + e.message, "bad");
+    }
+  };
 }
 
 $("btnSettings").onclick = openSettings;

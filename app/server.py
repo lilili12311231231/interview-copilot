@@ -92,6 +92,33 @@ def create_app(cfg: dict, demo: bool = False) -> FastAPI:
     async def info() -> dict:
         return pipeline.describe()
 
+    @app.get("/api/audio/devices")
+    async def audio_devices() -> dict:
+        from .audio import list_devices
+        devs = await asyncio.to_thread(list_devices)
+        return {
+            **devs,
+            "source": pipeline.cfg["audio"].get("source", "loopback"),
+            "device": pipeline.cfg["audio"].get("device", ""),
+            "active_device": pipeline.audio.device_name,
+            "error": pipeline.audio.error,
+        }
+
+    @app.post("/api/audio/device")
+    async def set_audio_device(request: Request):
+        body = await request.json()
+        source = str(body.get("source") or pipeline.cfg["audio"].get("source") or "loopback")
+        device = str(body.get("device") if body.get("device") is not None else "")
+        await asyncio.to_thread(pipeline.set_source, source, device)
+        await hub.broadcast({"type": "source", "value": pipeline.cfg["audio"]["source"]})
+        await hub.broadcast({"type": "hello", **pipeline.describe()})
+        return {
+            "ok": True,
+            "source": pipeline.cfg["audio"]["source"],
+            "device": pipeline.cfg["audio"].get("device", ""),
+            "active_device": pipeline.audio.device_name,
+        }
+
     @app.post("/api/settings")
     async def save_settings(request: Request):
         body = await request.json()

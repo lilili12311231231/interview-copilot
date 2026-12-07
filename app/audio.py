@@ -147,6 +147,89 @@ class _Segmenter:
         return resample(audio, self.sr)
 
 
+def _com_init() -> bool:
+    """在 Windows 采音线程上初始化 COM（MTA），彻底避免 0x800401f0 (CO_E_NOTINITIALIZED)。"""
+    try:
+        import ctypes
+        hr = ctypes.windll.ole32.CoInitializeEx(None, 0x0)  # COINIT_MULTITHREADED
+        return hr in (0, 1)  # S_OK / S_FALSE
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _com_uninit(inited: bool) -> None:
+    if not inited:
+        return
+    try:
+        import ctypes
+        ctypes.windll.ole32.CoUninitialize()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def list_devices() -> dict:
+    """列出当前系统可用的回环扬声器与麦克风设备（线程安全，自带 COM 初始化）。"""
+    com_inited = False
+    try:
+        import soundcard as sc
+        com_inited = _com_init()
+        loopbacks: list[str] = []
+        mics: list[str] = []
+        default_speaker = ""
+        default_mic = ""
+        try:
+            default_speaker = str(sc.default_speaker().name)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            default_mic = str(sc.default_microphone().name)
+        except Exception:  # noqa: BLE001
+            pass
+        for m in sc.all_microphones(include_loopback=True):
+            name = str(getattr(m, "name", m))
+            if getattr(m, "isloopback", False):
+                loopbacks.append(name)
+            else:
+                mics.append(name)
+        return {
+            "loopback": loopbacks,
+            "microphone": mics,
+            "default_speaker": default_speaker,
+            "default_mic": default_mic,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"loopback": [], "microphone": [], "default_speaker": "", "default_mic": "", "error": str(exc)}
+    finally:
+        _com_uninit(com_inited)
+
+
+def _open_recorder(mic, preferred_sr: int):
+    """按优先级尝试打开录音流，兼容单声道耳机麦与 44.1kHz/16kHz 设备。"""
+    tried: list[str] = []
+    candidates = [
+        (preferred_sr, None),
+        (preferred_sr, 2),
+        (preferred_sr, 1),
+        (44100, None),
+        (44100, 1),
+        (16000, 1),
+    ]
+    seen: set[tuple[int, int | None]] = set()
+    last_exc: Exception | None = None
+    for sr, ch in candidates:
+        if (sr, ch) in seen:
+            continue
+        seen.add((sr, ch))
+        try:
+            cm = mic.recorder(samplerate=sr, channels=ch)
+            rec = cm.__enter__()
+            return cm, rec, sr
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            tried.append(f"{sr}Hz/{ch or 'auto'}ch")
+    raise RuntimeError(f"无法打开音频流（已尝试 {', '.join(tried)}）：{last_exc or type(last_exc).__name__}")
+
+
 class AudioCapture:
     """把系统回环（或麦克风）里的语音切成句，塞进队列。"""
 
@@ -182,18 +265,25 @@ class AudioCapture:
     # ------------------------------------------------------------------
     def _run(self) -> None:
         _raise_thread_priority()
+        com_inited = False
         try:
             import soundcard as sc
         except Exception as exc:  # noqa: BLE001
             self.error = f"soundcard 不可用：{exc}"
             self.on_status("audio", "error")
             return
-        sr = int(self.cfg.get("sample_rate", 48000))
-        frames = max(1, int(sr * int(self.cfg.get("block_ms", 200)) / 1000))
-        timeout = frames / sr * 3
+        try:
+            com_inited = _com_init()
+            self._run_loop(sc)
+        finally:
+            _com_uninit(com_inited)
+
+    def _run_loop(self, sc) -> None:
+        pref_sr = int(self.cfg.get("sample_rate", 48000))
+        block_ms = int(self.cfg.get("block_ms", 200))
 
         # 外层循环：系统默认输出设备变了（插耳机、切换扬声器）就自动重开，
-        # 否则会一直採着已经不出声的旧设备。
+        # 否则会一直采着已经不出声的旧设备。
         while not self._stop.is_set():
             try:
                 mic, watched_default = self._pick_device(sc)
@@ -204,51 +294,86 @@ class AudioCapture:
                 continue
 
             name = getattr(mic, "name", str(mic))
-            if name != self.device_name:
-                self.device_name = name
-                self.on_status("audio", "ready")
-                self.on_status("audio_device", name)
-
-            seg = _Segmenter(self.cfg, sr)
+            cm = None
             try:
-                with mic.recorder(samplerate=sr, channels=2) as rec:
-                    last = time.perf_counter()
-                    next_check = time.perf_counter() + 2.0
-                    while not self._stop.is_set():
-                        data = rec.record(numframes=frames)
-                        now = time.perf_counter()
-                        if now - last > timeout:
-                            self.stalls += 1
-                        last = now
-                        if data is None or len(data) == 0:
+                try:
+                    cm, rec, sr = _open_recorder(mic, pref_sr)
+                except Exception as first_exc:  # noqa: BLE001
+                    # 主设备（如休眠/静音的无线耳机麦）打不开时，自动回退到同类型其它可用设备
+                    want = str(self.cfg.get("device") or "").strip()
+                    if want:
+                        raise
+                    src = str(self.cfg.get("source", "loopback")).lower()
+                    others = [
+                        m for m in sc.all_microphones(include_loopback=(src == "loopback"))
+                        if (getattr(m, "isloopback", False) == (src == "loopback"))
+                        and str(getattr(m, "name", m)) != name
+                    ]
+                    opened = False
+                    for alt in others:
+                        try:
+                            cm, rec, sr = _open_recorder(alt, pref_sr)
+                            mic = alt
+                            name = getattr(alt, "name", str(alt))
+                            watched_default = ""
+                            opened = True
+                            break
+                        except Exception:  # noqa: BLE001
                             continue
-                        mono = data.mean(axis=1) if np.ndim(data) > 1 else data
-                        mono = np.asarray(mono, dtype=np.float32)
-                        self.level = 0.7 * self.level + 0.3 * float(np.sqrt(np.mean(mono ** 2)))
-                        self.noise_floor = seg.noise
-                        self.last_rms = seg.last_rms
-                        for chunk in seg.feed(mono):
+                    if not opened:
+                        raise first_exc
+                frames = max(1, int(sr * block_ms / 1000))
+                timeout = frames / sr * 3
+                seg = _Segmenter(self.cfg, sr)
+                self.error = ""
+                if name != self.device_name:
+                    self.device_name = name
+                    self.on_status("audio_device", name)
+                self.on_status("audio", "ready")
+
+                last = time.perf_counter()
+                next_check = time.perf_counter() + 2.0
+                while not self._stop.is_set():
+                    data = rec.record(numframes=frames)
+                    now = time.perf_counter()
+                    if now - last > timeout:
+                        self.stalls += 1
+                    last = now
+                    if data is None or len(data) == 0:
+                        continue
+                    mono = data.mean(axis=1) if np.ndim(data) > 1 else data
+                    mono = np.asarray(mono, dtype=np.float32)
+                    self.level = 0.7 * self.level + 0.3 * float(np.sqrt(np.mean(mono ** 2)))
+                    self.noise_floor = seg.noise
+                    self.last_rms = seg.last_rms
+                    for chunk in seg.feed(mono):
+                        try:
+                            self.out.put_nowait(chunk)
+                        except queue.Full:
+                            # 队列满说明识别跟不上，丢最旧的，绝不阻塞采音线程
+                            try:
+                                self.out.get_nowait()
+                            except queue.Empty:
+                                pass
                             try:
                                 self.out.put_nowait(chunk)
                             except queue.Full:
-                                # 队列满说明识别跟不上，丢最旧的，绝不阻塞采音线程
-                                try:
-                                    self.out.get_nowait()
-                                except queue.Empty:
-                                    pass
-                                try:
-                                    self.out.put_nowait(chunk)
-                                except queue.Full:
-                                    pass
-                        if watched_default and now > next_check:
-                            next_check = now + 2.0
-                            if self._default_changed(sc, watched_default):
-                                self.on_status("audio", "switching")
-                                break
+                                pass
+                    if watched_default and now > next_check:
+                        next_check = now + 2.0
+                        if self._default_changed(sc, watched_default):
+                            self.on_status("audio", "switching")
+                            break
             except Exception as exc:  # noqa: BLE001
                 self.error = f"采集中断：{exc}"
                 self.on_status("audio", "error")
                 time.sleep(1.0)
+            finally:
+                if cm is not None:
+                    try:
+                        cm.__exit__(None, None, None)
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def _default_changed(self, sc, watched_default: str) -> bool:
         src = str(self.cfg.get("source", "loopback")).lower()

@@ -150,6 +150,29 @@
         <button type="button" id="btnSaveApi" class="btn-primary">保存并立即生效</button>
       </div>
 
+      <details class="profile-fold" open>
+        <summary>音频采集设备（听不到面试官声音时点这里切换）</summary>
+        <div class="fold-body">
+          <label class="field">
+            <span>采集模式</span>
+            <select id="cfgAudioSource">
+              <option value="loopback">系统声回环（采面试官声音 / 耳机也能采）</option>
+              <option value="microphone">麦克风（采自己说话或扬声器外放）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>具体设备（多耳机 / FxSound 时请选面试软件实际输出的设备）</span>
+            <select id="cfgAudioDevice">
+              <option value="">自动跟随系统默认</option>
+            </select>
+          </label>
+          <div class="modal-actions">
+            <button type="button" id="btnRefreshAudio" class="act-btn">刷新设备</button>
+            <button type="button" id="btnApplyAudio" class="btn-primary">应用音频设备</button>
+          </div>
+        </div>
+      </details>
+
       <details class="profile-fold">
         <summary>候选人资料快速导入（<span id="profileSummary">加载中…</span>）</summary>
         <div class="fold-body">

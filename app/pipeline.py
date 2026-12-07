@@ -810,19 +810,23 @@ class Pipeline:
         if self.auto and looks_like_question(new_text):
             await self.ask(new_text, style=self.style)
 
-    def set_source(self, source: str) -> None:
+    def set_source(self, source: str, device: str | None = None) -> None:
         source = "microphone" if str(source).startswith("mic") else "loopback"
-        if source == self.cfg["audio"].get("source") and self.audio.device_name:
+        dev_changed = device is not None and device != self.cfg["audio"].get("device", "")
+        if source == self.cfg["audio"].get("source") and not dev_changed and self.audio.device_name and not self.audio.error:
             return
         self.cfg["audio"]["source"] = source
+        if device is not None:
+            self.cfg["audio"]["device"] = device.strip()
         try:
             self.audio.stop()
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(0.8)
+        time.sleep(0.35)
         self.audio = AudioCapture(self.cfg["audio"], self.audio_q, self._status)
         self.audio.start()
-        self._log("source", source=source)
+        self._log("source", source=source, device=self.cfg["audio"].get("device", ""))
+        self._save_config_yaml()
 
     def set_auto(self, value: bool) -> None:
         self.auto = bool(value)
@@ -868,6 +872,10 @@ class Pipeline:
         for k in ("base_url", "api_key", "model", "temperature", "max_tokens"):
             if k in self.cfg.get("llm", {}):
                 existing["llm"][k] = self.cfg["llm"][k]
+        existing.setdefault("audio", {})
+        for k in ("source", "device"):
+            if k in self.cfg.get("audio", {}):
+                existing["audio"][k] = self.cfg["audio"][k]
         target.write_text(
             yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
             encoding="utf-8",
