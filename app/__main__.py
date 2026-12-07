@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import sys
 
+from . import __version__
 from . import config as config_mod
 
 REQUIRED = [("fastapi", "fastapi"), ("uvicorn", "uvicorn"), ("httpx", "httpx"),
@@ -120,7 +121,8 @@ def probe_audio(seconds: float = 6.0) -> int:
 def build_profile(argv: list[str]) -> int:
     import os
 
-    from . import config as config_mod
+    from . import __version__
+from . import config as config_mod
     from .profile import build_markdown, extract_text, fetch_github
 
     parser = argparse.ArgumentParser(prog="interview-copilot profile",
@@ -197,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     app = create_app(cfg, demo=args.demo)
 
     print("")
-    print("  副屏面试助手已启动")
+    print(f"  副屏面试助手 v{__version__} 已启动")
     print(f"  主屏：http://127.0.0.1:{port}")
     print("  把浏览器窗口拖到第二块屏，按 F11 全屏即可")
     if not args.demo and not cfg["llm"].get("api_key"):

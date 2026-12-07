@@ -11,6 +11,7 @@ from typing import Awaitable, Callable
 
 import numpy as np
 
+from . import __version__
 from . import config as config_mod
 from . import profile as profile_mod
 from . import terms as terms_mod
@@ -21,15 +22,32 @@ from .llm import LLM
 Broadcast = Callable[[dict], Awaitable[None]]
 
 QUESTION_TAILS = ("?", "？", "吗", "呢")
-QUESTION_WORDS = (
-    "什么", "怎么", "为什么", "如何", "是否", "哪", "几", "多少", "能不能", "有没有",
-    "会不会", "可不可以", "介绍", "说说", "讲讲", "谈谈", "聊一聊", "举例", "描述",
-    "解释", "区别", "看法", "评价", "认为", "了解", "做过", "遇到过", "负责",
+STRONG_Q_WORDS = (
+    "什么", "怎么", "为什么", "如何", "是否", "哪", "几", "多少", "多大", "多高", "多长", "多快",
+    "能不能", "有没有", "会不会", "可不可以", "介绍", "说说", "讲讲", "谈谈", "聊一聊",
+    "举例", "描述", "解释", "区别", "选型",
+)
+SECOND_PERSON_Q_WORDS = ("看法", "评价", "认为", "了解", "做过", "遇到过", "负责")
+_MIC_CHECK_RE = re.compile(
+    r"(听[得见]?[到见]吗|能听[见清]?吗|声音.*清楚吗|看到屏幕吗|画面.*正常吗|^喂[，,。 ]*你好)"
 )
 
-SOFT_WORDS = ("薪资", "工资", "待遇", "期望", "规划", "打算", "未来", "职业发展", "why", "为什么选择",
-              "为什么离职", "缺点", "优点", "压力", "加班", "出差", "反问", "想了解", "想问我们",
-              "还有什么问题", "有什么问题", "评价一下自己", "自我介绍")
+SOFT_WORDS = (
+    "薪资", "工资", "待遇", "期望薪", "职业规划", "未来规划", "个人规划", "职业发展",
+    "为什么选择我们", "为什么选我们", "为什么投", "为什么来我们", "为什么离职",
+    "你的缺点", "你的优点", "个人优缺点", "性格", "抗压", "工作压力", "加班", "出差",
+    "反问", "有什么想问", "想问我们", "还有什么问题吗", "你那边还有什么问题",
+    "评价一下自己", "自我评价", "自我介绍",
+)
+TECH_WORDS = (
+    "PCB", "电路", "总线", "寄存器", "代码", "驱动", "中断", "采样", "协议", "布局", "布线",
+    "封装", "阻抗", "电源", "bootloader", "任务", "调度", "CAN", "I2C", "SPI", "UART",
+    "USB", "ADC", "DMA", "PWM", "MOS", "LDO", "DCDC", "Buck", "Boost", "PLL", "PID",
+    "MCU", "ECU", "BMS", "SOC", "SOH", "STM32", "ESP32", "RTOS", "FreeRTOS", "Modbus",
+    "RS485", "485", "Linux", "指针", "结构体", "联合体", "关键字", "数组", "内存", "栈", "堆",
+    "看门狗", "定时器", "滤波", "电容", "电感", "电阻", "晶振", "焊接", "示波器", "万用表",
+    "电机", "编码器", "小车", "选型", "功耗", "烧毁", "发热", "吞吐", "仲裁", "拓扑", "差分", "纹波",
+)
 
 STYLE_HINT = {
     "normal": "",
@@ -45,20 +63,21 @@ DEMO = [
 
 
 KANA_RE = re.compile(r"[\u3040-\u30ff]")
-TRAD_ONLY = set("負責電路電壓電容個這來說對時會")
+TRAD_ONLY = set("負責電路電壓電容個這來說對時會們開關點線體機發動實業問題長")
 
 
 def normalise(audio: np.ndarray) -> np.ndarray:
-    """把音量拉到合适区间：太小声是识别错误的主要原因。"""
+    """把音量拉到合适区间：太小声是识别错误的主要原因；抑制纯底噪与单点脉冲放大。"""
     x = np.asarray(audio, dtype=np.float32)
     if x.size == 0:
         return x
     peak = float(np.max(np.abs(x)))
     rms = float(np.sqrt(np.mean(x * x)))
-    if peak < 1e-4:
+    if peak < 1e-4 or rms < 2e-4:
         return x
-    if peak < 0.5:
-        gain = min(0.9 / peak, 12.0)
+    ref = float(np.percentile(np.abs(x), 99.5)) or peak
+    if ref < 0.5:
+        gain = min(0.9 / max(ref, 1e-4), 12.0)
         x = np.clip(x * gain, -1.0, 1.0)
     elif rms < 0.01:
         gain = min(0.05 / max(rms, 1e-4), 12.0)
@@ -67,14 +86,61 @@ def normalise(audio: np.ndarray) -> np.ndarray:
 
 
 PROMPT_ECHO = ("简体中文", "转写", "术语", "面试对话")
+HALLUCINATIONS = (
+    "请用简体中文转写", "以下是普通话", "上一句：", "请不吝点赞", "明镜与点点",
+    "订阅我的频道", "中文字幕君", "字幕由", "优优独播", "MING PAO", "Amara.org",
+    "感谢收看", "谢谢观看",
+)
+_EN_NOISE_WORDS = {
+    "the", "a", "an", "i", "im", "you", "he", "she", "it", "its", "we", "they",
+    "yeah", "yep", "yes", "no", "so", "ok", "okay", "oh", "ah", "uh", "um",
+    "hey", "hi", "re", "or", "and", "but", "to", "in", "on", "at", "of", "for",
+    "is", "are", "was", "were", "be", "right", "well", "thank", "thanks",
+    "sorry", "my", "bad", "good", "that", "thats", "this", "what", "shouldn",
+    "don", "dont",
+}
 _ODD_SCRIPT = re.compile(r"[\u0600-\u06ff\uac00-\ud7af\u0400-\u04ff\u0e00-\u0e7f]")
+_DANGLING_TAIL = re.compile(
+    r"(?:在|的|那|你能|能不能|可以|这个|那个|他的|它的|你的|就是|因为|但是|如果|"
+    r"或者|以及|然后|还有|跟那个|在里面|需要注意|涉及到|比如说|关于|最后)[。.,，、]?$"
+)
+
+
+def _is_noise_text(text: str, language: str | None = "zh") -> bool:
+    """判断是否是底噪/静音触发的纯标点、英文语气碎片或常见字幕幻觉。"""
+    if not text:
+        return True
+    core = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "", text)
+    if not core:
+        return True
+    if any(h in text for h in HALLUCINATIONS):
+        return True
+    if (language or "zh").startswith("zh") and not re.search(r"[\u4e00-\u9fff]", text):
+        words = [w.lower() for w in re.findall(r"[A-Za-z]+", text)]
+        if len(core) <= 24 and words and all(w in _EN_NOISE_WORDS for w in words):
+            return True
+    return False
+
+
+def _looks_unfinished(text: str) -> bool:
+    """判断句子是否明显没说完（无句末标点，或虽然被打了句号但停在虚词/连词上）。"""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if re.search(r"[？?!！]$", t) or t.endswith(("吗。", "呢。")):
+        return False
+    if not re.search(r"[。.]$", t):
+        return True
+    return len(t) < 64 and bool(_DANGLING_TAIL.search(t))
 
 
 def looks_wrong(text: str, language: str | None, prompt: str | None = None,
                 duration_s: float = 0.0) -> bool:
-    """中文场景下最典型的三种翻车：假名/繁体、把 prompt 复读出来、长音频只出几个字。"""
+    """中文场景下最典型的几种翻车：假名/繁体、底噪幻觉、复读 prompt、长音频只出几个字。"""
     if not text:
         return False
+    if _is_noise_text(text, language):
+        return True
     if KANA_RE.search(text):
         return True
     if _ODD_SCRIPT.search(text):   # 阿拉伯文/韩文/西里尔/泰文：中文场景下必是幻觉
@@ -99,11 +165,17 @@ def looks_like_question(text: str) -> bool:
     t = (text or "").strip()
     if len(t) < 4:
         return False
+    if len(t) <= 22 and _MIC_CHECK_RE.search(t):
+        return False
     if t.endswith(QUESTION_TAILS):
         return True
-    if any(w in t for w in QUESTION_WORDS):
+    if any(w in t for w in STRONG_Q_WORDS):
+        return True
+    if ("你" in t or "您" in t) and any(w in t for w in SECOND_PERSON_Q_WORDS):
         return True
     if re.search(r"(讲|说|聊|谈)(一|讲|说)?(下|一下)", t):
+        return True
+    if re.search(r"(?:是.+还是|越.+还是越)", t):
         return True
     return False
 
@@ -128,6 +200,7 @@ class Pipeline:
         self._pending = ""        # 上一段没说完的文本
         self._pending_ts = 0.0
         self._pending_q = ""      # 等待一并作答的问题
+        self._pending_q_ts = 0.0  # _pending_q 写入时刻（独立于 _pending_ts）
         self._q_timer: asyncio.Task | None = None
         self._last_q_text = ""    # 上一次完整问题，用于接续判断
         self._last_q_at = 0.0
@@ -157,19 +230,23 @@ class Pipeline:
         self._log("start", config=str(cfg.get("_path")), model=cfg["asr"].get("model"))
 
         self.auto = bool(cfg["ui"].get("auto_answer", True))
+        self.style = "normal"
         self.state = {
             "audio": "demo" if demo else "starting",
             "asr": "demo" if demo else "idle",
             "llm": "ready" if self.llm.ready else "no-key",
         }
         self._task: asyncio.Task | None = None
+        self._level_task: asyncio.Task | None = None
         self._answer_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------------ 状态
     def describe(self) -> dict:
         return {
+            "version": __version__,
             "state": dict(self.state),
             "auto": self.auto,
+            "style": self.style,
             "demo": self.demo,
             "audio": self.audio.describe(),
             "asr": self.asr.describe(),
@@ -194,6 +271,19 @@ class Pipeline:
             "cards": [c["name"] for c in self.profile.get("cards", [])],
         }
 
+    def _rebuild_indexes(self) -> None:
+        blob = (self.profile.get("resume") or "") + " " + " ".join(
+            (c.get("readme", "") + c.get("desc", "") + c.get("stack", ""))
+            for c in self.profile.get("cards", []))
+        threading.Thread(target=terms_mod.build, args=(blob,), name="terms", daemon=True).start()
+        try:
+            from . import embed as embed_mod
+            threading.Thread(target=embed_mod.prepare,
+                             args=(self.profile.get("cards", []), profile_mod.card_text),
+                             name="embed", daemon=True).start()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _reload_profile(self) -> None:
         try:
             if not self.profile_path.exists():
@@ -202,6 +292,7 @@ class Pipeline:
             if mtime != self.profile_mtime:
                 self.profile = profile_mod.load_profile(self.profile_path)
                 self.profile_mtime = mtime
+                self._rebuild_indexes()
                 self._emit({"type": "profile", "profile": self.profile_view()})
         except OSError:
             pass
@@ -211,14 +302,14 @@ class Pipeline:
         try:
             import wave
             self.audio_dir.mkdir(exist_ok=True)
-            name = time.strftime("seg-%H%M%S", time.localtime(ts)) + "-" + str(int(ts * 1000))[-3:] + ".wav"
+            name = time.strftime("seg-%Y%m%d-%H%M%S", time.localtime(ts)) + "-" + f"{int(ts * 1000) % 1000:03d}.wav"
             pcm = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
             with wave.open(str(self.audio_dir / name), "wb") as w:
                 w.setnchannels(1)
                 w.setsampwidth(2)
                 w.setframerate(16000)
                 w.writeframes(pcm.tobytes())
-            files = sorted(self.audio_dir.glob("seg-*.wav"))
+            files = sorted(self.audio_dir.glob("seg-*.wav"), key=lambda p: p.stat().st_mtime)
             for old in files[:-400]:
                 try:
                     old.unlink()
@@ -252,17 +343,7 @@ class Pipeline:
     # ------------------------------------------------------------------ 生命周期
     async def start(self) -> None:
         self.loop = asyncio.get_running_loop()
-        blob = (self.profile.get("resume") or "") + " " + " ".join(
-            (c.get("readme", "") + c.get("desc", "") + c.get("stack", ""))
-            for c in self.profile.get("cards", []))
-        threading.Thread(target=terms_mod.build, args=(blob,), name="terms", daemon=True).start()
-        try:
-            from . import embed as embed_mod
-            threading.Thread(target=embed_mod.prepare,
-                             args=(self.profile.get("cards", []), profile_mod.card_text),
-                             name="embed", daemon=True).start()
-        except Exception:  # noqa: BLE001
-            pass
+        self._rebuild_indexes()
         await self.broadcast({"type": "hello", **self.describe()})
         if self.demo:
             self._task = asyncio.create_task(self._demo_loop())
@@ -270,7 +351,7 @@ class Pipeline:
         self.asr.preload()
         self.audio.start()
         self._task = asyncio.create_task(self._consume())
-        asyncio.create_task(self._level_loop())
+        self._level_task = asyncio.create_task(self._level_loop())
 
     async def _level_loop(self) -> None:
         tick = 0
@@ -289,7 +370,7 @@ class Pipeline:
 
     async def stop(self) -> None:
         self.audio.stop()
-        for task in (self._task, self._answer_task, self._q_timer):
+        for task in (self._task, self._level_task, self._answer_task, self._q_timer):
             if task and not task.done():
                 task.cancel()
 
@@ -300,6 +381,21 @@ class Pipeline:
         buf = np.zeros(0, dtype=np.float32)
         buf_ts = 0.0
         while True:
+            if not self.asr.ready:
+                if self.asr.state == "error":
+                    if not self._asr_warned:
+                        self._asr_warned = True
+                        await self.broadcast({"type": "error",
+                                              "msg": f"识别模型没起来：{self.asr.error or '未知原因'}"})
+                    try:
+                        self.audio_q.get_nowait()
+                    except queue.Empty:
+                        pass
+                    await asyncio.sleep(0.5)
+                else:
+                    # 模型尚在预热时不要把刚录到的首句从队列里抽走丢掉
+                    await asyncio.sleep(0.2)
+                continue
             try:
                 segment = await asyncio.to_thread(self.audio_q.get, True, 0.3)
             except queue.Empty:
@@ -317,12 +413,6 @@ class Pipeline:
                 self._log("consume_err", msg=str(exc)[:200])
                 await asyncio.sleep(0.5)
                 continue
-            if not self.asr.ready:
-                if self.asr.state == "error" and not self._asr_warned:
-                    self._asr_warned = True
-                    await self.broadcast({"type": "error",
-                                          "msg": f"识别模型没起来：{self.asr.error or '未知原因'}"})
-                continue
             now = time.time()
             # 连续短句先拼起来，别把「你有没有用过网络分析仪」切成两半
             if buf.size and now - buf_ts < 0.7:
@@ -339,11 +429,12 @@ class Pipeline:
 
     async def _handle_segment(self, segment: np.ndarray) -> None:
         started = time.perf_counter()
+        wall_ts = time.time()
         self._log("consume_seg", dur=round(len(segment) / 16000, 2))
         try:
             segment = normalise(segment)
             if self.save_audio:
-                self._save_audio(segment, started)
+                self._save_audio(segment, wall_ts)
         except Exception as exc:  # noqa: BLE001
             self._log("preprocess_err", msg=f"{type(exc).__name__}: {exc}"[:160])
             return
@@ -353,25 +444,35 @@ class Pipeline:
                 asyncio.to_thread(self.asr.transcribe, segment, "main", context),
                 timeout=20.0)
             text = (result.text or "").strip()
-            self._log("asr_raw", chars=len(text), lp=round(result.logprob, 2),
+            used_lp = result.logprob
+            self._log("asr_raw", chars=len(text), lp=round(used_lp, 2),
                       head=text[:40])
+            if not text:
+                return
+            if _is_noise_text(text, self.asr.language):
+                self._log("drop", text=text, reason="noise", model=self.asr.short_name("main"))
+                return
             model_tag = self.asr.short_name("main")
             duration = len(segment) / 16000
             suspicious = looks_wrong(text, self.asr.language, self.asr.initial_prompt, duration)
-            need_better = (result.logprob < self.confidence_threshold or suspicious)
-            if text and need_better and len(segment) >= 16000 * 1.2 and self.asr.has_fallback:
+            core_len = len(re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "", text))
+            need_better = (used_lp < self.confidence_threshold or suspicious) and core_len >= 3
+            if need_better and len(segment) >= 16000 * 1.2 and self.asr.has_fallback:
                 await self.broadcast({"type": "refining", "text": text,
-                                      "logprob": round(result.logprob, 2)})
+                                      "logprob": round(used_lp, 2)})
                 better = await asyncio.wait_for(
                     asyncio.to_thread(self.asr.transcribe, segment, "fallback", context),
-                    timeout=45.0)
-                if better.text and (better.logprob >= result.logprob or suspicious):
-                    text, model_tag = better.text.strip(), self.asr.short_name("fallback")
+                    timeout=18.0)
+                cand = (better.text or "").strip()
+                if cand and not looks_wrong(cand, self.asr.language, self.asr.initial_prompt, duration) \
+                        and (better.logprob >= used_lp or suspicious):
+                    text, used_lp, model_tag = cand, better.logprob, self.asr.short_name("fallback")
             # 无论用哪个模型，最终文本不可信就不进转写、也不去问模型
             if looks_wrong(text, self.asr.language, self.asr.initial_prompt, duration):
                 self._log("drop", text=text, reason="unreliable", model=model_tag)
-                await self.broadcast({"type": "error",
-                                      "msg": "这句没听清，已丢弃（点 Alt+5 可用大模型重听）"})
+                if core_len >= 4:
+                    await self.broadcast({"type": "error",
+                                          "msg": "这句没听清，已丢弃（点 Alt+5 可用大模型重听）"})
                 return
         except asyncio.TimeoutError:
             self._log("asr_timeout", dur=round(len(segment) / 16000, 2))
@@ -381,10 +482,10 @@ class Pipeline:
             self._log("asr_err", msg=f"{type(exc).__name__}: {exc}"[:200])
             await self.broadcast({"type": "error", "msg": f"识别失败：{exc}"})
             return
-        text = (text or "").strip()
+        text = re.sub(r"^[.。,，、；;：:\s]+", "", text or "").strip()
         if not text:
             return
-        if re.fullmatch(r"[嗯啊哦呃行好对是吧呀嘛。，、？?\s]+", text):
+        if re.fullmatch(r"[嗯啊哦呃行好对是吧呀嘛。.，,、？?!！\s]+", text):
             self._log("filler", text=text)
             return
         text, fixes = terms_mod.correct(text)
@@ -399,13 +500,16 @@ class Pipeline:
             except Exception:  # noqa: BLE001
                 pass
 
-        # 长问题常被切成几段：上一段没有句末标点就拼起来，别当成两个问题
+        # 长问题常被切成几段：上一段没说完（或被模型在虚词后强行打句号）就拼起来，别当成两个问题
+        did_merge = False
         now_ts = time.time()
-        if self._pending and now_ts - self._pending_ts < 6.0 \
-                and not re.search(r"[。！？?!]$", self._pending):
-            text = (self._pending + text).strip()
+        if self._pending and now_ts - self._pending_ts < 5.5 and _looks_unfinished(self._pending):
+            head = self._pending.rstrip("。. ")
+            tail = text.lstrip("，,。. ")
+            text = (head + tail).strip()
+            did_merge = True
             self._log("merge", text=text[:40])
-        self._pending = "" if re.search(r"[。！？?!]$", text) else text
+        self._pending = text if _looks_unfinished(text) else ""
         self._pending_ts = now_ts
         self._recent.append((segment, text))
         if len(self._recent) > 8:
@@ -413,28 +517,29 @@ class Pipeline:
         item = {"text": text, "ts": time.time(), "model": model_tag,
                 "asr_ms": int((time.perf_counter() - started) * 1000)}
         self._log("segment", text=text, asr_ms=item["asr_ms"], model=model_tag,
-                  logprob=round(result.logprob, 2))
+                  logprob=round(used_lp, 2))
         self.transcript.append(item)
         await self.broadcast({"type": "segment", **item})
-        short_frag = len(text.strip("。，、？！?!")) < 6 and not text.endswith(("?", "？", "吗", "呢"))
-        stale_q = (self._pending and now_ts - self._pending_ts > 6.0
-                   and looks_like_question(self._pending))
-        if self.auto and not short_frag and (looks_like_question(text) or stale_q):
+        short_frag = len(text.strip("。.，,、？！?!")) < 6 and not text.endswith(("?", "？", "吗", "呢"))
+        if self.auto and not short_frag and looks_like_question(text):
             now = time.time()
             merged = text
-            if self._last_q_ts and now - self._last_q_ts <= 4.0 and self.last_question:
-                merged = (self.last_question + " " + text).strip()[-120:]
-            self._last_q_ts = now
-            if self._pending_q and now - self._pending_ts < 3.0:
-                merged = (self._pending_q + " " + merged).strip()[-160:]
-            elif (self._last_q_text and now - self._last_q_at < 12.0
-                  and text.strip()[:1] and self._last_q_text.rstrip("。？！?! ")[-1:] == text.strip()[:1]):
+            if not did_merge and self._pending_q and now - self._pending_q_ts < 3.5:
+                if self._pending_q not in merged and merged not in self._pending_q:
+                    merged = (self._pending_q + " " + merged).strip()[-160:]
+            elif not did_merge and self._last_q_ts and now - self._last_q_ts <= 3.5 and self.last_question:
+                if self.last_question not in merged and merged not in self.last_question:
+                    merged = (self.last_question + " " + merged).strip()[-140:]
+            elif (not did_merge and self._last_q_text and now - self._last_q_at < 12.0
+                  and text.strip()[:1] and self._last_q_text.rstrip("。.？！?! ")[-1:] == text.strip()[:1]):
                 # 上一句被切在词中间（如「管理系」+「系统你能不能」），接起来重问一次
-                merged = (self._last_q_text.rstrip("。？！?! ") + text.strip()).strip()[-180:]
+                merged = (self._last_q_text.rstrip("。.？！?! ") + text.strip()).strip()[-180:]
                 self._log("stitch", text=merged[:40])
+            self._last_q_ts = now
             self._last_q_text = merged
             self._last_q_at = now
             self._pending_q = merged
+            self._pending_q_ts = now
             if self._q_timer and not self._q_timer.done():
                 self._q_timer.cancel()
             # 长问题多半还有后半句，多等一会儿；短问题尽快作答
@@ -457,7 +562,7 @@ class Pipeline:
         q = self._pending_q
         self._pending_q = ""
         if q:
-            await self.ask(q)
+            await self.ask(q, style=self.style)
     async def _demo_loop(self) -> None:
         await asyncio.sleep(1.0)
         while True:
@@ -469,15 +574,20 @@ class Pipeline:
                 await asyncio.sleep(14)
 
     # ------------------------------------------------------------------ 生成
-    async def ask(self, question: str, style: str = "normal", demo_answer: str | None = None) -> None:
+    async def ask(self, question: str, style: str | None = None, demo_answer: str | None = None) -> None:
         question = (question or "").strip()
         if not question:
             return
+        if style in ("normal", "shorter", "star", "formal"):
+            self.style = style
+        else:
+            style = self.style
         self.last_question = question
         refs = profile_mod.select_relevant(self.profile.get("cards", []), question, k=2,
                                            prefer=self.last_refs[:1])
-        # 接着上一个项目追问时，只给它一个项目的材料，避免两个项目的细节被混着用
-        if refs and self.last_refs and refs[0].get("name") == self.last_refs[0]:
+        # 只有两张都是不同真实项目卡且接着上一轮项目追问时，才只保留第一张，避免混用两个项目细节
+        if (len(refs) >= 2 and self.last_refs and refs[0].get("name") == self.last_refs[0]
+                and profile_mod.is_project_card(refs[0]) and profile_mod.is_project_card(refs[1])):
             refs = refs[:1]
         self.last_refs = [c["name"] for c in refs]
         await self.broadcast({"type": "refs", "items": self.last_refs})
@@ -518,8 +628,9 @@ class Pipeline:
                 pass
             raise
         except Exception as exc:  # noqa: BLE001
-            self._log("error", msg=str(exc)[:200])
-            await self.broadcast({"type": "error", "msg": str(exc)})
+            msg = str(exc) or type(exc).__name__
+            self._log("error", msg=msg[:200])
+            await self.broadcast({"type": "error", "msg": msg})
             await self.broadcast({"type": "answer_end", "error": True})
 
     async def _demo_stream(self, text: str):
@@ -537,10 +648,11 @@ class Pipeline:
         recent = self._recent_transcript()
         hint = STYLE_HINT.get(style, "")
         cards = self.profile.get("cards") or []
+        proj_cards = [c for c in cards if profile_mod.is_project_card(c)]
         listing = "\n".join(
             "- " + c["name"] + "：" + (c.get("desc") or "（无描述）")
             + ("（" + c["stack"] + "）" if c.get("stack") else "")
-            for c in cards[:10]
+            for c in (proj_cards or cards)[:10]
         ) or "（无）"
         detail = "\n\n".join(
             "### " + c["name"] + "\n链接：" + (c.get("url") or "-")
@@ -549,13 +661,11 @@ class Pipeline:
             for c in (refs or [])
         )
 
-        tech_words = ("PCB", "电路", "总线", "寄存器", "代码", "驱动", "中断", "采样", "协议", "布局",
-                      "封装", "阻抗", "电源", "bootloader", "任务", "调度")
         target = (self.profile.get("target") or "").strip()
         target_hit = bool(target) and any(w in question for w in
                                           ("视源", "CVTE", "公司", "岗位", "FAE", "技术支持", "为什么选", "为什么来"))
         soft = any(w in question for w in SOFT_WORDS) and not any(
-            w.lower() in question.lower() for w in tech_words)
+            w.lower() in question.lower() for w in TECH_WORDS)
         if soft:
             intent = self.profile.get("intent") or {}
             intent_text = "；".join(f"{k}：{v}" for k, v in intent.items()) or "（未填写）"
@@ -573,7 +683,7 @@ class Pipeline:
                 + (f"本次面试的目标公司/岗位资料：\n{target}\n\n" if target_hit else "")
                 + f"候选人简历：\n{resume[:1500]}"
             )
-            if any(w in question for w in ("优点", "缺点", "性格", "评价自己", "自我评价")):
+            if any(w in question for w in ("你的优点", "你的缺点", "个人优缺点", "性格", "评价一下自己", "评价自己", "自我评价")):
                 system += ("\n\n【必须包含】第一行必须写出「性格热情开朗，喜欢探索前沿技术」，"
                            "这是求职意向里原话；缺点要选真实的并给出改法，不许用「太追求完美」。")
             user = (
@@ -663,7 +773,9 @@ class Pipeline:
             "segments": self.transcript[-12:],
             "question": self.last_question,
             "answer": self.last_answer,
+            "refs": list(self.last_refs),
             "auto": self.auto,
+            "style": self.style,
         }
 
     async def refine_last(self) -> None:
@@ -681,19 +793,22 @@ class Pipeline:
             await self.broadcast({"type": "error", "msg": f"重听失败：{exc}"})
             return
         new_text = (better.text or "").strip()
-        if not new_text:
+        if not new_text or looks_wrong(new_text, self.asr.language, self.asr.initial_prompt,
+                                       len(audio) / 16000):
+            await self.broadcast({"type": "error", "msg": "重听仍未听清，保留原句"})
             return
         new_text, fixes = terms_mod.correct(new_text)
         if fixes:
             self._log("fix", fixes=fixes, text=new_text)
+        tag = self.asr.short_name("fallback")
         self._recent[-1] = (audio, new_text)
         if self.transcript:
             self.transcript[-1]["text"] = new_text
-            self.transcript[-1]["model"] = "medium"
+            self.transcript[-1]["model"] = tag
         await self.broadcast({"type": "segment_update", "text": new_text,
-                              "ts": time.time(), "model": "medium"})
+                              "ts": time.time(), "model": tag})
         if self.auto and looks_like_question(new_text):
-            await self.ask(new_text)
+            await self.ask(new_text, style=self.style)
 
     def set_source(self, source: str) -> None:
         source = "microphone" if str(source).startswith("mic") else "loopback"
@@ -712,5 +827,66 @@ class Pipeline:
     def set_auto(self, value: bool) -> None:
         self.auto = bool(value)
 
+    def set_style(self, style: str) -> str:
+        self.style = style if style in ("normal", "shorter", "star", "formal") else "normal"
+        return self.style
+
+    def update_llm(self, base_url: str, model: str, api_key: str | None = None,
+                   temperature: float | None = None) -> dict:
+        llm_cfg = self.cfg.setdefault("llm", {})
+        if base_url.strip():
+            llm_cfg["base_url"] = base_url.strip().rstrip("/")
+        if model.strip():
+            llm_cfg["model"] = model.strip()
+        if api_key is not None and api_key.strip():
+            llm_cfg["api_key"] = api_key.strip()
+        if temperature is not None:
+            llm_cfg["temperature"] = float(temperature)
+        self.llm = LLM(llm_cfg)
+        self.state["llm"] = "ready" if self.llm.ready else "no-key"
+        self._save_config_yaml()
+        self._status("llm", self.state["llm"])
+        return self.llm.describe()
+
+    def _save_config_yaml(self) -> None:
+        import yaml
+        target = config_mod.BASE_DIR / "config.yaml"
+        existing: dict = {}
+        if target.exists():
+            try:
+                existing = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+            except Exception:  # noqa: BLE001
+                existing = {}
+        elif (config_mod.BASE_DIR / "config.example.yaml").exists():
+            try:
+                existing = yaml.safe_load(
+                    (config_mod.BASE_DIR / "config.example.yaml").read_text(encoding="utf-8")
+                ) or {}
+            except Exception:  # noqa: BLE001
+                existing = {}
+        existing.setdefault("llm", {})
+        for k in ("base_url", "api_key", "model", "temperature", "max_tokens"):
+            if k in self.cfg.get("llm", {}):
+                existing["llm"][k] = self.cfg["llm"][k]
+        target.write_text(
+            yaml.safe_dump(existing, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        self.cfg["_path"] = str(target)
+
     def clear(self) -> None:
         self.transcript.clear()
+        self.last_question = ""
+        self.last_answer = ""
+        self.last_refs.clear()
+        self._pending = ""
+        self._pending_ts = 0.0
+        self._pending_q = ""
+        self._pending_q_ts = 0.0
+        self._last_q_ts = 0.0
+        self._last_q_text = ""
+        self._last_q_at = 0.0
+        self._q_gen += 1
+        for task in (self._q_timer, self._answer_task):
+            if task and not task.done():
+                task.cancel()

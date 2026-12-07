@@ -2,62 +2,174 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070a0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>副屏面试助手</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">
-    <span class="dot" id="conn"></span>
-    <span class="name">副屏面试助手</span>
-    <span class="tag" id="demoTag" hidden>DEMO</span>
+  <div class="topbar-row primary-row">
+    <div class="brand">
+      <span class="dot" id="conn"></span>
+      <span class="name">面试助手</span>
+      <span class="ver-tag" id="verTag"></span>
+      <span class="tag" id="demoTag" hidden>DEMO</span>
+      <div class="lvlwrap" title="采音电平：有声音时会亮"><div id="lvl" class="lvl"></div></div>
+      <span class="m-health" id="mobileHealth">连接中</span>
+    </div>
+
+    <div class="pills" id="pills"></div>
+    <button id="phoneUrl" class="phoneurl" hidden title="点击复制手机访问地址">手机：--</button>
+    <div class="meta" id="meta"></div>
+
+    <div class="tools">
+      <button id="btnWake" class="toggle" hidden title="保持屏幕常亮">常亮</button>
+      <button id="btnSource" class="toggle" title="切换采集声源（系统回环 / 麦克风）">声源：系统</button>
+      <button id="btnAuto" class="toggle on" title="检测到提问自动生成回答">自动 开</button>
+      <div class="font-grp" title="调整提词字号">
+        <button id="btnFontDown" aria-label="减小字号">A−</button>
+        <button id="btnFontUp" aria-label="增大字号">A+</button>
+      </div>
+      <button id="btnFull" class="desk-only" title="全屏（F11）">全屏</button>
+    </div>
   </div>
-  <div class="pills" id="pills"></div>
-  <div class="lvlwrap" title="采音电平：有声音时会亮"><div id="lvl" class="lvl"></div></div>
-  <span class="pill mode" id="modePill" title="当前答案风格（Alt+2 更短 / Alt+3 STAR）">模式 <b>要点</b></span>
-  <button id="phoneUrl" class="phoneurl" hidden title="点击复制，手机浏览器打开">手机：--</button>
-  <div class="meta" id="meta"></div>
-  <div class="tools">
-    <button id="btnWake" class="toggle" hidden title="手机息屏会断开，点一下保持常亮">保持常亮</button>
-    <button id="btnSource" class="toggle" title="声音从哪来">声源：系统</button>
-    <button id="btnAuto" class="toggle on">自动作答 开</button>
-    <button id="btnFontDown" title="字号−">A−</button>
-    <button id="btnFontUp" title="字号+">A+</button>
-    <button id="btnFull" title="全屏（F11 也可）">全屏</button>
+
+  <div class="topbar-row control-row">
+    <div class="seg-modes" id="modeSwitch" role="tablist" aria-label="回答模式切换">
+      <button type="button" class="seg-btn active" data-style="normal" title="口语要点（Alt+1）">要点</button>
+      <button type="button" class="seg-btn" data-style="shorter" title="两句精简版（Alt+2）">精简</button>
+      <button type="button" class="seg-btn star-btn" data-style="star" title="STAR 四段结构（Alt+3）">STAR</button>
+    </div>
+
+    <div class="quick-actions">
+      <button type="button" id="btnRegen" class="act-btn" title="按当前模式重新生成（Alt+1）">重答</button>
+      <button type="button" id="btnRefine" class="act-btn" title="用大模型重听最后一句（Alt+5）">重听</button>
+      <button type="button" id="btnClear" class="act-btn danger-hover" title="清空转写与回答（Alt+4）">清屏</button>
+      <button type="button" id="btnSettings" class="act-btn gear-btn" title="配置大模型 API Key 与简历资料" aria-label="设置">⚙</button>
+    </div>
   </div>
 </header>
 
-<main>
+<div class="m-peek" id="livePeek" title="点击展开/收起最近语音转写">
+  <span class="peek-tag">转写</span>
+  <span class="peek-text" id="peekText">等待面试官说话…</span>
+  <span class="peek-cnt" id="peekCnt">0 ▾</span>
+</div>
+<div class="m-sheet" id="mobileSheet" hidden>
+  <div class="m-sheet-head">
+    <span>最近识别记录（点击任意句立即作答）</span>
+    <button type="button" id="btnCloseSheet">收起</button>
+  </div>
+  <div class="m-sheet-lines" id="mobileLines"></div>
+</div>
+
+<main id="stage">
   <aside class="side">
     <section class="card">
-      <div class="card-title">面试官在说 <span id="cnt" class="muted">0</span></div>
+      <div class="card-title">
+        <span>面试官实时转写 <small class="sub-hint">点击句子可作答</small></span>
+        <span id="cnt" class="cnt-badge">0</span>
+      </div>
       <div class="lines" id="lines">
-        <div class="empty">还没听到声音…<br><span class="muted">检查音频设备，或直接手动输入</span></div>
+        <div class="empty">还没听到声音…<br><span class="muted">检查音频设备，或直接在下方输入</span></div>
       </div>
     </section>
-    <form class="askbox" id="askForm">
-      <input id="askInput" placeholder="手动输入问题，回车发送" autocomplete="off">
-      <button type="submit">发送</button>
-    </form>
     <section class="hint">
-      <div><kbd>Alt</kbd>+<kbd>1</kbd> 重新生成</div>
-      <div><kbd>Alt</kbd>+<kbd>2</kbd> 更短</div>
-      <div><kbd>Alt</kbd>+<kbd>3</kbd> 用 STAR</div>
-      <div><kbd>Alt</kbd>+<kbd>4</kbd> 清屏</div>
+      <div><kbd>Alt</kbd>+<kbd>1</kbd> 要点重答</div>
+      <div><kbd>Alt</kbd>+<kbd>2</kbd> 精简两句</div>
+      <div><kbd>Alt</kbd>+<kbd>3</kbd> STAR 结构</div>
+      <div><kbd>Alt</kbd>+<kbd>4</kbd> 清空屏幕</div>
       <div><kbd>Alt</kbd>+<kbd>5</kbd> 大模型重听</div>
     </section>
   </aside>
 
   <section class="main">
-    <div class="qrow">
-      <div class="q" id="question"><span class="muted">等待面试官提问…</span></div>
-      <span class="modechip" id="mode" title="当前答案风格（Alt+2 更短 / Alt+3 STAR）">要点</span>
+    <div class="qcard" id="qcard">
+      <div class="qrow">
+        <div class="q" id="question" title="点击展开/收起完整问题"><span class="muted">等待面试官提问…</span></div>
+        <span class="modechip" id="mode">要点</span>
+      </div>
+      <div class="qmeta-row">
+        <div class="refs" id="refs"></div>
+        <div class="m-meta" id="mobileMeta"></div>
+      </div>
     </div>
-    <div class="refs" id="refs"></div>
-    <div class="a" id="answer"></div>
+
+    <div class="a" id="answer">
+      <div class="a-placeholder">
+        <div class="a-ph-title">准备就绪，等待提问</div>
+        <div class="a-ph-sub">识别到问题后将自动流式生成口语化回答；顶部可随时切换 <b>要点 / 精简 / STAR</b> 模式</div>
+      </div>
+    </div>
   </section>
 </main>
+
+<form class="askbox" id="askForm">
+  <input id="askInput" placeholder="手动输入问题或关键词，回车发送…" autocomplete="off" enterkeyhint="send">
+  <button type="submit">发送</button>
+</form>
+
+<div class="modal-backdrop" id="settingsModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-head">
+      <div>
+        <span id="settingsTitle" class="modal-title">API 与模型设置</span>
+        <span class="ver-badge" id="modalVer"></span>
+      </div>
+      <button type="button" id="btnCloseSettings" class="modal-close" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="modal-body">
+      <div class="preset-row" id="presetRow">
+        <button type="button" class="preset-btn" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+        <button type="button" class="preset-btn" data-url="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">通义千问</button>
+        <button type="button" class="preset-btn" data-url="https://open.bigmodel.cn/api/paas/v4" data-model="glm-4-flash">智谱 GLM</button>
+        <button type="button" class="preset-btn" data-url="https://api.moonshot.cn/v1" data-model="moonshot-v1-8k">Kimi</button>
+        <button type="button" class="preset-btn" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+      </div>
+
+      <label class="field">
+        <span>API 地址（OpenAI 兼容 Base URL）</span>
+        <input id="cfgBaseUrl" placeholder="https://api.deepseek.com/v1" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>模型名称</span>
+        <input id="cfgModel" placeholder="deepseek-chat" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>API Key（仅保存在本机 config.yaml，不上传）</span>
+        <input id="cfgApiKey" type="password" placeholder="sk-..." autocomplete="off">
+      </label>
+
+      <div class="modal-msg" id="cfgMsg"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="btnTestApi" class="act-btn">测试连通</button>
+        <button type="button" id="btnSaveApi" class="btn-primary">保存并立即生效</button>
+      </div>
+
+      <details class="profile-fold">
+        <summary>候选人资料快速导入（<span id="profileSummary">加载中…</span>）</summary>
+        <div class="fold-body">
+          <label class="field">
+            <span>GitHub 用户名（可选，自动拉取项目卡片）</span>
+            <input id="cfgGithub" placeholder="例如：lilili12311231231" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>粘贴简历文本（保存将覆盖生成新的 profile.md）</span>
+            <textarea id="cfgResume" rows="4" placeholder="粘贴你的简历正文…"></textarea>
+          </label>
+          <div class="modal-actions">
+            <button type="button" id="btnImportProfile" class="act-btn">导入并刷新资料</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+
 <script src="/static/app.js"></script>
 </body>
 </html>

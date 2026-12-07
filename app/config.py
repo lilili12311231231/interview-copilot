@@ -33,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
         "device": "cpu",
         "compute_type": "int8",
         "language": "zh",
-        "funasr_language": "auto",
+        "funasr_language": "zh",
         "initial_prompt": "",
         "hotwords": "",
         "base_url": "https://api.openai.com/v1",

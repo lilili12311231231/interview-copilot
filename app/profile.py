@@ -187,6 +187,8 @@ def load_profile(path: Path) -> dict:
         chunks = re.split(r"^" + re.escape(CARD_HEAD), body, flags=re.M)[1:]
         for chunk in chunks:
             lines = chunk.splitlines()
+            if not lines:
+                continue
             card = {"name": lines[0].strip().split("  ")[0].strip(), "url": "", "desc": "",
                     "stack": "", "readme": "", "raw": chunk}
             for line in lines[1:]:
@@ -207,12 +209,41 @@ def load_profile(path: Path) -> dict:
 _TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9+#._-]{1,}")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 
+# 口语提问里的高频虚词二元组：不携带技术语义，不过滤会让口语化方法论卡片抢走硬件/代码题
+_STOP_BIGRAMS = {
+    "这个", "那个", "什么", "怎么", "怎样", "如何", "时候", "时侯", "然后", "就是", "可以",
+    "能不", "不能", "是不", "不是", "没有", "有没", "一个", "一下", "一些", "一点", "一般",
+    "我们", "你们", "他们", "自己", "这边", "那边", "如果", "因为", "所以", "但是", "或者",
+    "还是", "而且", "以及", "的话", "来说", "觉得", "知道", "需要", "注意", "问题", "情况",
+    "东西", "方面", "主要", "具体", "简单", "详细", "讲一", "说一", "谈一", "聊一", "看一",
+    "刚才", "提到", "之前", "做过", "了解", "为什", "是什", "的时", "有什", "在哪", "哪些",
+    "哪个", "跟那", "和你", "跟你", "你这", "你在", "里面", "上面", "下面", "过程", "考虑",
+    "实现", "使用",
+}
+
+_NON_PROJECT_PREFIXES = (
+    "hw-", "fae-", "c-", "linux-", "qa-", "cvte-", "manager-", "personality-", "power-board-", "bms-ntc",
+)
+
 
 def tokens(text: str) -> set:
     text = (text or "").lower()
-    out = {t.lower() for t in _TOKEN_RE.findall(text) if len(t) >= 2}
+    out: set[str] = set()
+    for t in _TOKEN_RE.findall(text):
+        low = t.lower()
+        if len(low) >= 2:
+            out.add(low)
+        if "-" in low or "_" in low or "/" in low:
+            parts = [p for p in re.split(r"[-_/]+", low) if len(p) >= 2]
+            out.update(parts)
+            if len(parts) >= 2:
+                out.add(parts[0] + "-" + parts[1])
+                out.add(parts[0] + parts[1])
     for run in _CJK_RE.findall(text):
-        out.update(run[i:i + 2] for i in range(max(0, len(run) - 1)))
+        for i in range(max(0, len(run) - 1)):
+            bg = run[i:i + 2]
+            if bg not in _STOP_BIGRAMS:
+                out.add(bg)
     return out
 
 
@@ -221,7 +252,14 @@ def card_text(card: dict) -> str:
                      card.get("readme", "")])
 
 
-VAGUE_REFS = ("这个项目", "该项目", "它", "刚才", "上一个", "你刚说", "继续说", "还有吗", "为什么这么")
+def is_project_card(card: dict) -> bool:
+    name = (card.get("name") or "").lower()
+    if not name or name.startswith(_NON_PROJECT_PREFIXES):
+        return False
+    return len(card_text(card)) >= 150
+
+
+VAGUE_REFS = ("这个项目", "该项目", "这套系统", "这块板", "刚才那个", "上一个项目", "你刚说", "继续说", "展开讲", "展开说")
 
 
 def select_relevant(cards: list, question: str, k: int = 2, prefer: list | None = None) -> list:
@@ -240,15 +278,16 @@ def select_relevant(cards: list, question: str, k: int = 2, prefer: list | None 
         if len(body) < 150:     # 空壳仓库（只有一句话）不参与检索，避免抢走匹配
             continue
         c = tokens(body)
-        score = len(q & c) / (1 + len(c) ** 0.35)
+        title_c = tokens((card.get("desc") or "") + " " + (card.get("stack") or ""))
+        score = (len(q & c) + 0.45 * len(q & title_c)) / (1 + len(c) ** 0.35)
         if any(w in question for w in ("调试", "踩坑", "最难", "排查", "定位", "故障", "偶发", "时好时坏", "间歇")) and \
                 any(w in body for w in ("踩坑", "调试", "排查", "定位", "偶发", "时好时坏")):
             score += 0.55
         if card.get("name", "") and card["name"].lower() in (question or "").lower():
             score += 0.5
-        if card.get("name") in prefer and any(w in question for w in VAGUE_REFS):
-            # 只有「这个项目/它/刚才」这种指代，才把上一轮的项目算进来
-            score += 0.5
+        if card.get("name") in prefer and is_project_card(card) and any(w in question for w in VAGUE_REFS):
+            # 只有明确指代「这个项目/这块板/继续说」且上一张确实是真实项目卡，才加延续权重
+            score += 0.4
         if sem:
             s = sem.get(card.get("name", ""), 0.0)
             score += 1.2 * max(0.0, min(1.0, (s - 0.35) / 0.4))   # 语义分归一到 0~1

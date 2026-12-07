@@ -25,22 +25,24 @@ def available() -> bool:
 
 
 def prepare(cards: list[dict], text_fn) -> None:
-    """后台线程调用：加载模型并把每张卡编码成一个向量。"""
+    """后台线程调用：加载模型并把每张卡编码成一个向量（热更新时复用已加载的模型）。"""
     global _ready, _names, _mat, _tok, _model
-    if not available():
+    if not available() or not cards:
         return
     try:
-        import numpy as np
         import torch
         from transformers import AutoModel, AutoTokenizer
 
-        tok = AutoTokenizer.from_pretrained(str(MODEL_DIR))
-        model = AutoModel.from_pretrained(str(MODEL_DIR))
-        model.eval()
+        with _lock:
+            tok, model = _tok, _model
+        if tok is None or model is None:
+            tok = AutoTokenizer.from_pretrained(str(MODEL_DIR))
+            model = AutoModel.from_pretrained(str(MODEL_DIR))
+            model.eval()
 
-        texts = [(c.get("name", "") + " " + text_fn(c))[:400] for c in cards]
+        texts = [(c.get("name", "") + " " + text_fn(c))[:800] for c in cards]
         with torch.no_grad():
-            batch = tok(texts, padding=True, truncation=True, max_length=256, return_tensors="pt")
+            batch = tok(texts, padding=True, truncation=True, max_length=384, return_tensors="pt")
             out = model(**batch)
             emb = torch.nn.functional.normalize(out.last_hidden_state[:, 0], dim=-1)
         mat = emb.numpy()
@@ -52,20 +54,25 @@ def prepare(cards: list[dict], text_fn) -> None:
         pass
 
 
+_BGE_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
+
+
 def similarities(question: str) -> dict[str, float] | None:
     """返回 {卡片名: 余弦相似度}；模型没准备好时返回 None。"""
-    if not _ready or _mat is None or _tok is None:
-        return None
+    with _lock:
+        if not _ready or _mat is None or _tok is None or _model is None:
+            return None
+        tok, model, mat, names = _tok, _model, _mat, list(_names)
     try:
         import torch
 
+        q_text = _BGE_QUERY_PREFIX + (question or "").strip()
         with torch.no_grad():
-            batch = _tok([question], padding=True, truncation=True, max_length=128, return_tensors="pt")
-            out = _model(**batch)
+            batch = tok([q_text], padding=True, truncation=True, max_length=128, return_tensors="pt")
+            out = model(**batch)
             vec = torch.nn.functional.normalize(out.last_hidden_state[:, 0], dim=-1).numpy()[0]
-        sims = _mat @ vec
-        with _lock:
-            return {name: float(s) for name, s in zip(_names, sims)}
+        sims = mat @ vec
+        return {name: float(s) for name, s in zip(names, sims)}
     except Exception:  # noqa: BLE001
         return None
 

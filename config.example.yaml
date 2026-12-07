@@ -1,43 +1,43 @@
-# 复制为 config.yaml 后修改。所有 ${ENV_VAR} 形式会被环境变量替换。
+# 首次启动时「启动面试助手.bat」会自动复制本文件为 config.yaml。
+# 你也可以直接启动后在浏览器右上角点击「⚙」填入 API Key（无需手工改 YAML）。
 audio:
   # loopback = 采集系统播放声音（面试官的声音，耳机里也能采到）
-  # microphone = 采集麦克风（面试官外放时用）
+  # microphone = 采集麦克风（外放或面对面时用）
   source: loopback
   device: ""            # 设备名子串，留空 = 默认扬声器回环
   sample_rate: 48000
-  block_ms: 200
-  silence_ms: 650       # 停顿多久算一句话说完
-  min_segment_ms: 500
+  block_ms: 250
+  silence_ms: 750       # 停顿多久算一句话说完
+  min_segment_ms: 700
   max_segment_ms: 15000
-  preroll_ms: 300
+  preroll_ms: 600
   rms_threshold: 0.004
 
 asr:
-  provider: faster-whisper     # faster-whisper | openai
-  model: small                 # tiny / base / small / medium
+  provider: funasr             # funasr（SenseVoice，快） | faster-whisper | openai
+  model: iic/SenseVoiceSmall   # funasr 用模型名；faster-whisper 用 tiny / base / small / medium
+  fallback_model: ""           # 可选：填写 faster-whisper 模型路径供 Alt+5 大模型重听
   device: cpu
   compute_type: int8
   language: zh
-  # provider=openai 时使用（任意 OpenAI 兼容的 /audio/transcriptions）
-  base_url: https://api.openai.com/v1
-  api_key: ""
-  model_name: gpt-4o-mini-transcribe
+  funasr_language: zh
+  initial_prompt: "以下是普通话面试对话，请用简体中文转写。"
+  hotwords: "STM32, FreeRTOS, CAN 总线, I2C, SPI, UART, RS485, Modbus, ADC, DMA, PWM, PCB, MOS, LDO, DCDC"
 
 llm:
-  base_url: https://api.deepseek.com/v1    # 换成任意 OpenAI 兼容端点
-  api_key: "${DEEPSEEK_API_KEY}"
+  # 支持 DeepSeek、通义千问、智谱 GLM、Kimi、OpenAI 等任意 OpenAI 兼容端点
+  base_url: https://api.deepseek.com/v1
+  api_key: ""           # 留空即可：启动后会在网页里自动弹出配置框让你填入
   model: deepseek-chat
   temperature: 0.6
   max_tokens: 800
 
 profile:
-  # 把简历/项目经历贴在这里，越具体，答案越像你
-  resume: |
-    我叫 XXX，XX 年经验，后端工程师。
-    主要技术栈：Python / Go / MySQL / Redis / Kafka。
-    代表项目：（1）XXX，负责……，QPS 从 2k 提升到 12k；（2）……
+  file: profile.md
   style: "第一人称、口语化、短句，能直接念出来"
 
 ui:
+  host: 0.0.0.0         # 允许同局域网手机打开；只给本机用可改 127.0.0.1
   port: 8777
   auto_answer: true     # 面试官问完自动作答；关掉则只能手动触发
+  answer_style: bullets

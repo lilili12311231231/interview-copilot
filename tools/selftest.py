@@ -77,6 +77,7 @@ async def main(paths: list[Path]) -> int:
                      round(time.time() - t0, 1)))
 
     consume.cancel()
+    await pipe.stop()
 
     if not pipe.llm.ready:
         print("提示：没有配置 llm.api_key，本次只验证「识别」，答案列会显示 0（不影响识别结果）\n")
@@ -87,6 +88,8 @@ async def main(paths: list[Path]) -> int:
         text = (seg or {}).get("text", "")
         if not ok and err:
             text = "错误：" + str(err.get("msg"))[:40]
+        elif ok and err and ans_len == 0:
+            text = f"{text[:24]} [LLM错: {str(err.get('msg'))[:28]}]"
         asr_ms = (seg or {}).get("asr_ms", 0)
         first_ms = (ans_end or {}).get("first_ms") or 0
         print(f"{flag}{name:<10}{dur:>5}s  {'有' if ok else '无':<4}{ans_len:>5}  {total:>5}s  "

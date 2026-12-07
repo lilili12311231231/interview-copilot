@@ -1,8 +1,14 @@
 config.yaml
 profile.md
+profile.md.bak*
+*.bak
 models/
 __pycache__/
 *.pyc
 .venv/
 logs/
 *.log
+dist/
+build/
+*.spec
+*.zip

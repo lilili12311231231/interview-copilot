@@ -9,12 +9,18 @@
   h1{font-size:20px;margin:0 0 4px}
   p.sub{color:#7f8ea6;margin:0 0 18px;font-size:13px}
   .row{display:flex;align-items:center;gap:12px;background:#121a26;border:1px solid #1e2939;border-radius:12px;padding:14px 16px;margin-bottom:10px}
-  .url{font-size:22px;font-weight:600;color:#7fd1ff;word-break:break-all;flex:1}
+  .url{font-size:22px;font-weight:600;color:#7fd1ff;word-break:break-all;flex:1;min-width:0}
   .tag{font-size:12px;color:#8aa0bb;border:1px solid #263449;border-radius:999px;padding:2px 8px;white-space:nowrap}
-  button{background:#1b2740;color:#cfe4ff;border:1px solid #2a3a55;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer}
+  button{background:#1b2740;color:#cfe4ff;border:1px solid #2a3a55;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer;white-space:nowrap}
   button:active{transform:scale(.97)}
   .tip{color:#7f8ea6;font-size:13px;margin-top:18px;line-height:1.8}
   .bad{color:#ff9b9b}
+  @media (max-width: 560px) {
+    body{padding:16px}
+    .row{flex-wrap:wrap;gap:8px 10px;padding:12px 14px}
+    .url{flex:1 1 100%;font-size:18px;line-height:1.35}
+    button{margin-left:auto}
+  }
 </style>
 </head>
 <body>
@@ -25,26 +31,51 @@
   连不上时按顺序检查：<br>
   1. 手机和电脑是不是同一个 WiFi / 同一个热点<br>
   2. 防火墙放行了没有（双击「开放手机访问.bat」，选「是」）<br>
-  3. 手机浏览器输错了端口？末尾是 :8777
+  3. 手机浏览器输错了端口？末尾是 :<span id="portHint">8777</span>
 </div>
 <script>
+async function copyText(text){
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch(e) {}
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch(e) { return false; }
+}
 async function load(){
   try{
     const r = await fetch('/api/net', {cache:'no-store'});
     const d = await r.json();
+    if (d.port) {
+      const ph = document.getElementById('portHint');
+      if (ph) ph.textContent = d.port;
+    }
     const box = document.getElementById('list');
     box.innerHTML = '';
     (d.urls || []).forEach((u, i) => {
       const row = document.createElement('div');
       row.className = 'row';
-      row.innerHTML = '<span class="url">' + u + '</span>'
-        + '<span class="tag">' + ((d.hints && d.hints[i]) || '') + '</span>'
-        + '<button>复制</button>';
-      row.querySelector('button').onclick = (e) => {
-        navigator.clipboard?.writeText(u);
-        e.target.textContent = '已复制';
+      const urlEl = document.createElement('span');
+      urlEl.className = 'url';
+      urlEl.textContent = u;
+      const tagEl = document.createElement('span');
+      tagEl.className = 'tag';
+      tagEl.textContent = (d.hints && d.hints[i]) || '';
+      const btn = document.createElement('button');
+      btn.textContent = '复制';
+      btn.onclick = async (e) => {
+        const ok = await copyText(u);
+        e.target.textContent = ok ? '已复制' : '请长按复制';
         setTimeout(() => e.target.textContent = '复制', 1200);
       };
+      row.append(urlEl, tagEl, btn);
       box.appendChild(row);
     });
     if (!d.urls || !d.urls.length) {
